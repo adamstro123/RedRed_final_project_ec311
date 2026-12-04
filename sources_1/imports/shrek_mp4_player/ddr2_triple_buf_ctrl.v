@@ -1,5 +1,3 @@
-`timescale 1ns / 1ps
-
 module ddr2_triple_buf_ctrl #(
     parameter integer APP_ADDR_WIDTH = 27,
     parameter integer APP_CMD_WIDTH  = 3,
@@ -62,6 +60,7 @@ module ddr2_triple_buf_ctrl #(
     reg         word_ready  = 1'b0;
     reg [127:0] word_hold   = 128'd0;
     reg [16:0]  wr_word_idx = 17'd0;
+    reg         wr_is_last  = 1'b0;
 
     // 3-line BRAM prefetch state
     reg [15:0]  pref_line           = 16'd0;
@@ -74,7 +73,7 @@ module ddr2_triple_buf_ctrl #(
     wire [8:0] bram_line_base = (pref_slot == 2'd0) ? 9'd0   :
                                 (pref_slot == 2'd1) ? 9'd128 : 9'd256;
 
-    // Clamp vga_y_sync during vertical blanking so prefetch stays within 3 lines
+    // Clamp vga_y_sync during vertical blanking so lines 0, 1, 2 prefetch ahead of line 0
     wire [15:0] vga_y_eff = (vga_y_sync >= V_RES) ? 16'd0 : vga_y_sync;
 
     localparam [1:0] ST_IDLE     = 2'd0,
@@ -83,8 +82,9 @@ module ddr2_triple_buf_ctrl #(
                      ST_RD_DRAIN = 2'd3;
     reg [1:0] state = ST_IDLE;
 
-    // Pause writer if all 3 frame slots are full
-    assign px_ready = calib_done && !rst && !word_ready && (frames_queued < 2'd3);
+    // Pause writer if all 3 frame slots are full or while a write is completing
+    assign px_ready = calib_done && !rst && !word_ready &&
+                      (state != ST_WR_ISSUE) && (frames_queued < 2'd3);
 
     reg wr_frame_done;
 
@@ -101,6 +101,7 @@ module ddr2_triple_buf_ctrl #(
             pack_shift          <= 120'd0;
             word_ready          <= 1'b0;
             wr_word_idx         <= 17'd0;
+            wr_is_last          <= 1'b0;
             bram_wea            <= 1'b0;
             bram_addra          <= 9'd0;
             bram_dina           <= 128'd0;
@@ -187,6 +188,7 @@ module ddr2_triple_buf_ctrl #(
                         app_wdf_data <= word_hold;
                         app_wdf_wren <= 1'b1;
                         app_wdf_end  <= 1'b1;
+                        wr_is_last   <= (wr_word_idx == WORDS_PER_FRAME - 1);
                         word_ready   <= 1'b0;
                         state        <= ST_WR_ISSUE;
                     end
@@ -194,7 +196,7 @@ module ddr2_triple_buf_ctrl #(
 
                 ST_WR_ISSUE: begin
                     if (!app_en && !app_wdf_wren) begin
-                        if (wr_word_idx == WORDS_PER_FRAME - 1) begin
+                        if (wr_is_last) begin
                             wr_word_idx   <= 17'd0;
                             write_frame   <= (write_frame == 2'd2) ? 2'd0 : (write_frame + 2'd1);
                             wr_frame_done <= 1'b1;

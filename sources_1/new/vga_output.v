@@ -71,19 +71,21 @@ module vga_output #(
         end else begin
             vga_frame_done <= 1'b0;
 
-            if (c_horizontal == H_TOTAL - 1) begin
+        if (c_horizontal == H_TOTAL - 1) begin
                 c_horizontal <= 16'd0;
                 word_idx     <= 7'd0;
                 px_in_word   <= 4'd0;
                 if (c_vertical == V_TOTAL - 1) begin
-                    c_vertical     <= 16'd0;
-                    line_slot      <= 2'd0;
-                    vga_frame_done <= 1'b1;
+                    c_vertical <= 16'd0;
+                    line_slot  <= 2'd0;
                 end else begin
                     c_vertical <= c_vertical + 16'd1;
+                    if (c_vertical == V_VISIBLE - 1)
+                        vga_frame_done <= 1'b1;
                     if (c_vertical < V_VISIBLE)
                         line_slot <= (line_slot == 2'd2) ? 2'd0 : (line_slot + 2'd1);
                 end
+            
             end else begin
                 c_horizontal <= c_horizontal + 16'd1;
             end
