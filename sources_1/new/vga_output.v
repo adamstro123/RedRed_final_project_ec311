@@ -1,7 +1,10 @@
 `timescale 1ns / 1ps
 
-module vga_output(
-    input  wire         clock_100mhz,
+module vga_output #(
+    parameter integer TEST_PATTERN = 0  // Set to 1 to bypass BRAM/DDR2 and test VGA directly
+)(
+    input  wire         clk_74MHz25,
+    input  wire         locked,
     input  wire         reset,
 
     // BRAM Port B interface
@@ -19,24 +22,12 @@ module vga_output(
     output reg  [3:0]   green,
     output reg  [3:0]   blue,
     output reg          hsync,
-    output reg          vsync,
-    output wire         TB_VGA_CLOCK
+    output reg          vsync
 );
-    wire clock_vga;
-    wire locked;
+    wire clock_vga = clk_74MHz25;
 
-    assign TB_VGA_CLOCK = clock_vga;
-    assign bram_clkb    = clock_vga;
-    assign bram_enb     = 1'b1;
-
-    // 74.25 MHz pixel clock for 1280x720 @ 60Hz
-    clk_wiz_0 c0 (
-        .reset    (reset),
-        .clk_in1  (clock_100mhz),
-        .clk_out1 (clock_vga),
-        .clk_out2 (),
-        .locked   (locked)
-    );
+    assign bram_clkb = clock_vga;
+    assign bram_enb  = 1'b1;
 
     localparam H_VISIBLE = 1280;
     localparam H_FRONT   = 110;
@@ -50,12 +41,12 @@ module vga_output(
     localparam V_BACK    = 20;
     localparam V_TOTAL   = 750;
 
-    reg [15:0] c_horizontal = 16'd0;
-    reg [15:0] c_vertical   = 16'd0;
-    reg [1:0]  line_slot    = 2'd0; // 0, 1, 2
-    reg [6:0]  word_idx     = 7'd0; // 0..127
-    reg [3:0]  px_in_word   = 4'd0; // 0..9
-    reg [107:0] px_shift    = 108'd0;
+    reg [15:0]  c_horizontal = 16'd0;
+    reg [15:0]  c_vertical   = 16'd0;
+    reg [1:0]   line_slot    = 2'd0; // 0, 1, 2
+    reg [6:0]   word_idx     = 7'd0; // 0..127
+    reg [3:0]   px_in_word   = 4'd0; // 0..9
+    reg [107:0] px_shift     = 108'd0;
 
     assign vga_y = c_vertical;
 
@@ -67,7 +58,7 @@ module vga_output(
     wire [8:0] next_base = (next_slot == 2'd0) ? 9'd0   :
                            (next_slot == 2'd1) ? 9'd128 : 9'd256;
 
-    // Horizontal & vertical counters + BRAM Port B address prefetch
+    // Horizontal & vertical counters + BRAM Port B address prefetch (1-cycle BRAM latency)
     always @(posedge clock_vga) begin
         if (reset || !locked) begin
             c_horizontal   <= 16'd0;
@@ -97,7 +88,7 @@ module vga_output(
                 c_horizontal <= c_horizontal + 16'd1;
             end
 
-            // Prefetch word 0 of upcoming visible line 2 cycles early
+            // Prefetch word 0 of upcoming visible line 2 cycles before pixel 0
             if (c_horizontal == H_TOTAL - 2) begin
                 bram_addrb <= next_base;
             end else if (video_enabled) begin
@@ -114,23 +105,28 @@ module vga_output(
         end
     end
 
-    // Sync & RGB output driver
+    // Sync (active-high for 720p60) & RGB output driver
     always @(posedge clock_vga) begin
         if (reset || !locked) begin
-            hsync    <= 1'b1;
-            vsync    <= 1'b1;
+            hsync    <= 1'b0;
+            vsync    <= 1'b0;
             red      <= 4'd0;
             green    <= 4'd0;
             blue     <= 4'd0;
             px_shift <= 108'd0;
         end else begin
-            hsync <= ~((H_VISIBLE + H_FRONT <= c_horizontal) &&
-                       (c_horizontal < H_VISIBLE + H_FRONT + H_SYNC));
-            vsync <= ~((V_VISIBLE + V_FRONT <= c_vertical) &&
-                       (c_vertical < V_VISIBLE + V_FRONT + V_SYNC));
+            // CEA-861 / VESA 1280x720@60Hz uses POSITIVE sync polarity
+            hsync <= ((H_VISIBLE + H_FRONT <= c_horizontal) &&
+                      (c_horizontal < H_VISIBLE + H_FRONT + H_SYNC));
+            vsync <= ((V_VISIBLE + V_FRONT <= c_vertical) &&
+                      (c_vertical < V_VISIBLE + V_FRONT + V_SYNC));
 
             if (video_enabled) begin
-                if (px_in_word == 4'd0) begin
+                if (TEST_PATTERN != 0) begin
+                    red   <= c_horizontal[9:6];
+                    green <= c_vertical[8:5];
+                    blue  <= c_horizontal[7:4] ^ c_vertical[7:4];
+                end else if (px_in_word == 4'd0) begin
                     red      <= bram_doutb[11:8];
                     green    <= bram_doutb[7:4];
                     blue     <= bram_doutb[3:0];

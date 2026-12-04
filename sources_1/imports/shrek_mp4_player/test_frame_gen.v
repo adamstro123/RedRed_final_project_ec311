@@ -32,43 +32,29 @@ module test_frame_gen #(
                 next_step <= 1'b1;
             end else begin
                 sec_cnt <= sec_cnt + 27'd1;
-                // Clear flag once a new frame starts
                 if (pixel_valid && ready && (x == 16'd0) && (y == 16'd0))
                     next_step <= 1'b0;
             end
         end
     end
 
-    // Shift color bars by frame_id every second + moving block
-    wire [2:0] bar_idx = ((x / 160) + frame_id[2:0]);
-    wire [15:0] box_x  = 16'd80 + ({8'd0, frame_id[3:0]} * 16'd64);
-    wire        in_box = (x >= box_x) && (x < box_x + 16'd120) &&
-                         (y >= 16'd300) && (y < 16'd420);
-
-    reg [11:0] bar_color;
+    // Single solid color per frame, advancing once per second
     always @(*) begin
-        case (bar_idx)
-            3'd0: bar_color = 12'hFFF; // White
-            3'd1: bar_color = 12'hFF0; // Yellow
-            3'd2: bar_color = 12'h0FF; // Cyan
-            3'd3: bar_color = 12'h0F0; // Green
-            3'd4: bar_color = 12'hF0F; // Magenta
-            3'd5: bar_color = 12'hF00; // Red
-            3'd6: bar_color = 12'h00F; // Blue
-            default: bar_color = 12'h222;
+        case (frame_id[2:0])
+            3'd0:    pixel_rgb = 12'hF64; // Coral orange
+            3'd1:    pixel_rgb = 12'h1B9; // Deep teal
+            3'd2:    pixel_rgb = 12'hFA0; // Warm gold
+            3'd3:    pixel_rgb = 12'h84F; // Electric violet
+            3'd4:    pixel_rgb = 12'h3E8; // Mint green
+            3'd5:    pixel_rgb = 12'hD14; // Crimson
+            3'd6:    pixel_rgb = 12'h4AF; // Sky blue
+            default: pixel_rgb = 12'hFB7; // Peach amber
         endcase
     end
 
     assign pixel_valid = enable && !rst;
     assign sof = pixel_valid && (x == 16'd0) && (y == 16'd0);
     assign eol = pixel_valid && (x == H_RES - 16'd1);
-
-    always @(*) begin
-        if (in_box)
-            pixel_rgb = 12'hF80;
-        else
-            pixel_rgb = bar_color;
-    end
 
     always @(posedge clk) begin
         if (rst) begin

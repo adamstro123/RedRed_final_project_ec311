@@ -51,13 +51,13 @@ module ram_controller #(
     wire sys_clk = clk_200MHz;
     wire sys_rst = locked; // Active-low reset per MIG IP configuration
 
-    clk_wiz_0 m0 (
-        .clk_in1  (w_clk),
-        .reset    (1'b0),
-        .clk_out1 (),
-        .clk_out2 (sys_clk),
-        .locked   (locked)
-    );
+//    clk_wiz_0 m0 (
+//        .clk_in1  (w_clk),
+//        .reset    (1'b0),
+//        .clk_out1 (),
+//        .clk_out2 (sys_clk),
+//        .locked   (locked)
+//    );
 
     // Optional debug probes (32-bit padded address & status count)
     wire [31:0] vio_addr = {{(32-APP_ADDR_WIDTH){1'b0}}, app_addr};

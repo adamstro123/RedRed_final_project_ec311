@@ -10,7 +10,7 @@ module ddr2_triple_buf_ctrl #(
     parameter integer ADDR_STEP      = 27'd8
 )(
     input  wire                      ui_clk,
-    input  wire                      rst,            // Active-high (ui_clk_sync_rst)
+    input  wire                      rst,            // Active-high (ui_clk_sync_rst || reset)
     input  wire                      calib_done,
 
     // MIG User Interface
@@ -57,21 +57,25 @@ module ddr2_triple_buf_ctrl #(
     reg [1:0]  frames_queued = 2'd0; // 0..3
 
     // Pixel packer
-    reg [119:0] pack_shift = 120'd0;
-    reg [3:0]   pack_cnt   = 4'd0;
-    reg         word_ready = 1'b0;
-    reg [127:0] word_hold  = 128'd0;
+    reg [119:0] pack_shift  = 120'd0;
+    reg [3:0]   pack_cnt    = 4'd0;
+    reg         word_ready  = 1'b0;
+    reg [127:0] word_hold   = 128'd0;
     reg [16:0]  wr_word_idx = 17'd0;
 
     // 3-line BRAM prefetch state
-    reg [15:0]  pref_line     = 16'd0;
-    reg [1:0]   pref_slot     = 2'd0; // 0, 1, 2 -> BRAM base 0, 128, 256
-    reg [6:0]   pref_col_word = 7'd0; // 0..127
-    reg [7:0]   rd_inflight   = 8'd0;
-    reg [6:0]   rd_wr_offset  = 7'd0;
+    reg [15:0]  pref_line           = 16'd0;
+    reg [1:0]   pref_slot           = 2'd0; // 0, 1, 2 -> BRAM base 0, 128, 256
+    reg [6:0]   pref_col_word       = 7'd0; // 0..127
+    reg [7:0]   rd_inflight         = 8'd0;
+    reg [6:0]   rd_wr_offset        = 7'd0;
+    reg         frame_reset_pending = 1'b0;
 
     wire [8:0] bram_line_base = (pref_slot == 2'd0) ? 9'd0   :
                                 (pref_slot == 2'd1) ? 9'd128 : 9'd256;
+
+    // Clamp vga_y_sync during vertical blanking so prefetch stays within 3 lines
+    wire [15:0] vga_y_eff = (vga_y_sync >= V_RES) ? 16'd0 : vga_y_sync;
 
     localparam [1:0] ST_IDLE     = 2'd0,
                      ST_WR_ISSUE = 2'd1,
@@ -86,26 +90,27 @@ module ddr2_triple_buf_ctrl #(
 
     always @(posedge ui_clk) begin
         if (rst || !calib_done) begin
-            state         <= ST_IDLE;
-            app_en        <= 1'b0;
-            app_wdf_wren  <= 1'b0;
-            app_wdf_end   <= 1'b0;
-            write_frame   <= 2'd0;
-            read_frame    <= 2'd0;
-            frames_queued <= 2'd0;
-            pack_cnt      <= 4'd0;
-            pack_shift    <= 120'd0;
-            word_ready    <= 1'b0;
-            wr_word_idx   <= 17'd0;
-            bram_wea      <= 1'b0;
-            bram_addra    <= 9'd0;
-            bram_dina     <= 128'd0;
-            pref_line     <= 16'd0;
-            pref_slot     <= 2'd0;
-            pref_col_word <= 7'd0;
-            rd_inflight   <= 8'd0;
-            rd_wr_offset  <= 7'd0;
-            wr_frame_done <= 1'b0;
+            state               <= ST_IDLE;
+            app_en              <= 1'b0;
+            app_wdf_wren        <= 1'b0;
+            app_wdf_end         <= 1'b0;
+            write_frame         <= 2'd0;
+            read_frame          <= 2'd0;
+            frames_queued       <= 2'd0;
+            pack_cnt            <= 4'd0;
+            pack_shift          <= 120'd0;
+            word_ready          <= 1'b0;
+            wr_word_idx         <= 17'd0;
+            bram_wea            <= 1'b0;
+            bram_addra          <= 9'd0;
+            bram_dina           <= 128'd0;
+            pref_line           <= 16'd0;
+            pref_slot           <= 2'd0;
+            pref_col_word       <= 7'd0;
+            rd_inflight         <= 8'd0;
+            rd_wr_offset        <= 7'd0;
+            wr_frame_done       <= 1'b0;
+            frame_reset_pending <= 1'b0;
         end else begin
             bram_wea      <= 1'b0;
             wr_frame_done <= 1'b0;
@@ -123,11 +128,9 @@ module ddr2_triple_buf_ctrl #(
                 default: ;
             endcase
 
-            // Reset prefetch pointers on VGA frame boundary
-            if (vga_frame_done_pulse) begin
-                pref_line <= 16'd0;
-                pref_slot <= 2'd0;
-            end
+            // Latch frame boundary so prefetch resets cleanly in ST_IDLE
+            if (vga_frame_done_pulse)
+                frame_reset_pending <= 1'b1;
 
             // Write incoming DDR2 read data into BRAM Port A
             if (app_rd_data_valid) begin
@@ -167,8 +170,12 @@ module ddr2_triple_buf_ctrl #(
             // MIG Command FSM (prioritizes reads to prevent VGA underrun)
             case (state)
                 ST_IDLE: begin
-                    if (!app_en && (rd_inflight == 8'd0) && (pref_line < V_RES) &&
-                        (pref_line <= vga_y_sync + 16'd2)) begin
+                    if (frame_reset_pending) begin
+                        pref_line           <= 16'd0;
+                        pref_slot           <= 2'd0;
+                        frame_reset_pending <= 1'b0;
+                    end else if (!app_en && (rd_inflight == 8'd0) && (pref_line < V_RES) &&
+                        (pref_line <= vga_y_eff + 16'd2)) begin
                         pref_col_word <= 7'd0;
                         rd_wr_offset  <= 7'd0;
                         rd_inflight   <= 8'd128;

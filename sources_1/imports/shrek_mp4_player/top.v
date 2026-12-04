@@ -11,7 +11,7 @@ module top #(
     parameter integer APP_DATA_WIDTH = 128,
     parameter integer APP_MASK_WIDTH = 16
 )(
-    input  wire                        w_clk,       // 100 MHz board clock
+    input  wire                        clock_100mhz,       // 100 MHz board clock
     input  wire                        reset,       // Active-high user reset
     output wire [3:0]                  w_led,       // Status LEDs
 
@@ -21,7 +21,7 @@ module top #(
     output wire [3:0]                  vga_blue,
     output wire                        vga_hsync,
     output wire                        vga_vsync,
-    output wire                        TB_VGA_CLOCK,
+    // output wire                        TB_VGA_CLOCK,
 
     // DDR2 physical pins
     inout  wire [DDR2_DQ_WIDTH-1:0]    ddr2_dq,
@@ -162,10 +162,10 @@ module top #(
     wire clk_74MHz25;
     
     clk_wiz_0 m0 (
-        .clk_in1  (w_clk),
+        .clk_in1  (clock_100mhz),
         .reset    (1'b0),
-        .clk_out1 (clk_200MHz),
-        .clk_out2 (clk_74MHz25),
+        .clk_out1 (clk_74MHz25),
+        .clk_out2 (clk_200MHz),
         .locked   (locked)
     );
     
@@ -314,8 +314,8 @@ module top #(
         .green          (vga_green),
         .blue           (vga_blue),
         .hsync          (vga_hsync),
-        .vsync          (vga_vsync),
-        .TB_VGA_CLOCK   (TB_VGA_CLOCK)
+        .vsync          (vga_vsync)
+//        .TB_VGA_CLOCK   (TB_VGA_CLOCK)
     );
 
 endmodule

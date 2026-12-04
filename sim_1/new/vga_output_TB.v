@@ -23,7 +23,7 @@ module tb_vga_output;
         .blue(blue),
         .hsync(hsync),
         .vsync(vsync),
-        .TB_VGA_CLOCK(test_clock)
+        // .TB_VGA_CLOCK(test_clock)
     );
 
     // 100 MHz clock generator (10 ns period -> toggle every 5 ns)
