@@ -1,125 +1,151 @@
 `timescale 1ns / 1ps
-//////////////////////////////////////////////////////////////////////////////////
-// Company: 
-// Engineer: 
-// 
-// Create Date: 11/13/2026 06:35:59 PM
-// Design Name: 
-// Module Name: vga_output
-// Project Name: 
-// Target Devices: 
-// Tool Versions: 
-// Description: 
-// 
-// Dependencies: 
-// 
-// Revision:
-// Revision 0.01 - File Created
-// Additional Comments:
-// 
-//////////////////////////////////////////////////////////////////////////////////
-
 
 module vga_output(
-    input wire clock_100mhz,
-    input wire reset,
-    
-    output reg [3:0] red,
-    output reg [3:0] green,
-    output reg [3:0] blue,
-    output reg hsync,
-    output reg vsync,
-    
-    output wire TB_VGA_CLOCK
-    );
-    
-    
+    input  wire         clock_100mhz,
+    input  wire         reset,
+
+    // BRAM Port B interface
+    output wire         bram_clkb,
+    output wire         bram_enb,
+    output reg  [8:0]   bram_addrb,
+    input  wire [127:0] bram_doutb,
+
+    // Status to DDR2 controller
+    output wire [15:0]  vga_y,
+    output reg          vga_frame_done,
+
+    // VGA pins
+    output reg  [3:0]   red,
+    output reg  [3:0]   green,
+    output reg  [3:0]   blue,
+    output reg          hsync,
+    output reg          vsync,
+    output wire         TB_VGA_CLOCK
+);
     wire clock_vga;
     wire locked;
-    
-    assign TB_VGA_CLOCK = clock_vga;    
-    
-    //reg sync_pulse = 1'b1; //what
-    
-    
-    clk_wiz_0 c0(.reset(reset), .clk_in1(clock_100mhz), .clk_out1(clock_vga), .locked(locked));
-    
-    reg [15:0] c_horizontal = 4'd000;
-    reg [15:0] c_vertical = 4'd000;
-    
-    //temporary colors
-    
-    reg [3:0] red_data = 4'b1111;
-    reg [3:0] green_data = 4'b1111;
-    reg [3:0] blue_data = 4'b0000;
-    
-    
-    reg [31:0] counter = 0;
-    
-    always @(posedge clock_100mhz) begin
-    
-        counter <= counter + 1;
-        if(counter > 50_000_000) begin
-            counter <= 0;
-            //red_data <= red_data + 8'd19;
-            //green_data <= green_data + 4'd7;
-            //blue_data <= blue_data + 8'd89;
-        
-        end
-    end
-    
+
+    assign TB_VGA_CLOCK = clock_vga;
+    assign bram_clkb    = clock_vga;
+    assign bram_enb     = 1'b1;
+
+    // 74.25 MHz pixel clock for 1280x720 @ 60Hz
+    clk_wiz_0 c0 (
+        .reset    (reset),
+        .clk_in1  (clock_100mhz),
+        .clk_out1 (clock_vga),
+        .clk_out2 (),
+        .locked   (locked)
+    );
+
     localparam H_VISIBLE = 1280;
     localparam H_FRONT   = 110;
     localparam H_SYNC    = 40;
     localparam H_BACK    = 220;
     localparam H_TOTAL   = 1650;
-    
+
     localparam V_VISIBLE = 720;
     localparam V_FRONT   = 5;
     localparam V_SYNC    = 5;
     localparam V_BACK    = 20;
-    localparam V_TOTAL   = 750; 
-    
-    wire video_enabled = ((c_horizontal < H_VISIBLE) && (c_vertical < V_VISIBLE)); //whenever not porched
+    localparam V_TOTAL   = 750;
 
-    
-    //counting logic
+    reg [15:0] c_horizontal = 16'd0;
+    reg [15:0] c_vertical   = 16'd0;
+    reg [1:0]  line_slot    = 2'd0; // 0, 1, 2
+    reg [6:0]  word_idx     = 7'd0; // 0..127
+    reg [3:0]  px_in_word   = 4'd0; // 0..9
+    reg [107:0] px_shift    = 108'd0;
+
+    assign vga_y = c_vertical;
+
+    wire video_enabled = (c_horizontal < H_VISIBLE) && (c_vertical < V_VISIBLE);
+    wire [8:0] line_base = (line_slot == 2'd0) ? 9'd0   :
+                           (line_slot == 2'd1) ? 9'd128 : 9'd256;
+    wire [1:0] next_slot = (c_vertical == V_TOTAL - 1) ? 2'd0 :
+                           (line_slot == 2'd2)         ? 2'd0 : (line_slot + 2'd1);
+    wire [8:0] next_base = (next_slot == 2'd0) ? 9'd0   :
+                           (next_slot == 2'd1) ? 9'd128 : 9'd256;
+
+    // Horizontal & vertical counters + BRAM Port B address prefetch
     always @(posedge clock_vga) begin
         if (reset || !locked) begin
-            c_horizontal <= 10'd0;
-            c_vertical   <= 10'd0;
+            c_horizontal   <= 16'd0;
+            c_vertical     <= 16'd0;
+            line_slot      <= 2'd0;
+            word_idx       <= 7'd0;
+            px_in_word     <= 4'd0;
+            bram_addrb     <= 9'd0;
+            vga_frame_done <= 1'b0;
         end else begin
+            vga_frame_done <= 1'b0;
+
             if (c_horizontal == H_TOTAL - 1) begin
-                c_horizontal <= 10'd0;
+                c_horizontal <= 16'd0;
+                word_idx     <= 7'd0;
+                px_in_word   <= 4'd0;
                 if (c_vertical == V_TOTAL - 1) begin
-                    c_vertical <= 10'd0;
+                    c_vertical     <= 16'd0;
+                    line_slot      <= 2'd0;
+                    vga_frame_done <= 1'b1;
                 end else begin
-                    c_vertical <= c_vertical + 10'd1;
+                    c_vertical <= c_vertical + 16'd1;
+                    if (c_vertical < V_VISIBLE)
+                        line_slot <= (line_slot == 2'd2) ? 2'd0 : (line_slot + 2'd1);
                 end
             end else begin
-                c_horizontal <= c_horizontal + 10'd1;
+                c_horizontal <= c_horizontal + 16'd1;
+            end
+
+            // Prefetch word 0 of upcoming visible line 2 cycles early
+            if (c_horizontal == H_TOTAL - 2) begin
+                bram_addrb <= next_base;
+            end else if (video_enabled) begin
+                if (px_in_word == 4'd8) begin
+                    bram_addrb <= line_base + {2'd0, word_idx} + 9'd1;
+                end
+                if (px_in_word == 4'd9) begin
+                    px_in_word <= 4'd0;
+                    word_idx   <= word_idx + 7'd1;
+                end else begin
+                    px_in_word <= px_in_word + 4'd1;
+                end
             end
         end
     end
-    
-    //vsync driver
-    always @(posedge clock_vga) begin
-        if(reset || !locked) begin
-            hsync <= 1'b1;
-            vsync <= 1'b1;
-            red   <= 4'b0000;
-            green <= 4'b0000;
-            blue  <= 4'b0000;
-        end
-        else begin
-            hsync <= ~((H_VISIBLE + H_FRONT <= c_horizontal) && (c_horizontal < H_VISIBLE + H_FRONT + H_SYNC ));
-            vsync <= ~((V_VISIBLE + V_FRONT <= c_vertical) && (c_vertical < V_VISIBLE + V_FRONT + V_SYNC));
-            
-            red <= video_enabled ? (red_data) : (4'b0000);
-            green <= video_enabled ? (green_data) : (4'b0000);
-            blue <= video_enabled ? (blue_data) : (4'b0000);
-            
-        end 
-    end
 
+    // Sync & RGB output driver
+    always @(posedge clock_vga) begin
+        if (reset || !locked) begin
+            hsync    <= 1'b1;
+            vsync    <= 1'b1;
+            red      <= 4'd0;
+            green    <= 4'd0;
+            blue     <= 4'd0;
+            px_shift <= 108'd0;
+        end else begin
+            hsync <= ~((H_VISIBLE + H_FRONT <= c_horizontal) &&
+                       (c_horizontal < H_VISIBLE + H_FRONT + H_SYNC));
+            vsync <= ~((V_VISIBLE + V_FRONT <= c_vertical) &&
+                       (c_vertical < V_VISIBLE + V_FRONT + V_SYNC));
+
+            if (video_enabled) begin
+                if (px_in_word == 4'd0) begin
+                    red      <= bram_doutb[11:8];
+                    green    <= bram_doutb[7:4];
+                    blue     <= bram_doutb[3:0];
+                    px_shift <= bram_doutb[119:12];
+                end else begin
+                    red      <= px_shift[11:8];
+                    green    <= px_shift[7:4];
+                    blue     <= px_shift[3:0];
+                    px_shift <= {12'd0, px_shift[107:12]};
+                end
+            end else begin
+                red   <= 4'd0;
+                green <= 4'd0;
+                blue  <= 4'd0;
+            end
+        end
+    end
 endmodule

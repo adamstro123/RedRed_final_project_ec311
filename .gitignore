@@ -3,10 +3,16 @@
 !sources_1/
 !sources_1/new/
 !sources_1/new/*
+!sources_1/imports/
+!sources_1/imports/*
+!sources_1/imports/shrek_mp4_player/
+!sources_1/imports/shrek_mp4_player/*
 !sim_1/
 !sim_1/new/
 !sim_1/new/*
 !constrs_1/
+!constrs_1/imports/
+!constrs_1/imports/*
 !constrs_1/imports/Downloads
 !constrs_1/imports/Downloads*
 !constrs_1/new/
