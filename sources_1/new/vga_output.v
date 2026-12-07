@@ -1,13 +1,13 @@
 `timescale 1ns / 1ps
 
 module vga_output #(
-    parameter integer TEST_PATTERN = 0  // Set to 1 to bypass BRAM/DDR2 and test VGA directly
+    parameter integer TEST_PATTERN = 0
 )(
     input  wire         clk_74MHz25,
     input  wire         locked,
     input  wire         reset,
 
-    // BRAM Port B interface
+    // BRAM port B
     output wire         bram_clkb,
     output wire         bram_enb,
     output reg  [8:0]   bram_addrb,
@@ -24,6 +24,7 @@ module vga_output #(
     output reg          hsync,
     output reg          vsync
 );
+
     wire clock_vga = clk_74MHz25;
 
     assign bram_clkb = clock_vga;
@@ -43,18 +44,20 @@ module vga_output #(
 
     reg [15:0]  c_horizontal = 16'd0;
     reg [15:0]  c_vertical   = 16'd0;
-    reg [1:0]   line_slot    = 2'd0; // 0, 1, 2
-    reg [6:0]   word_idx     = 7'd0; // 0..127
-    reg [3:0]   px_in_word   = 4'd0; // 0..9
+    reg [1:0]   line_slot    = 2'd0;
+    reg [6:0]   word_idx     = 7'd0;
+    reg [3:0]   px_in_word   = 4'd0;
     reg [107:0] px_shift     = 108'd0;
 
     assign vga_y = c_vertical;
 
-    wire video_enabled = (c_horizontal < H_VISIBLE) && (c_vertical < V_VISIBLE);
-    wire [8:0] line_base = (line_slot == 2'd0) ? 9'd0   :
+    wire video_enabled = (c_horizontal < H_VISIBLE) &&
+                         (c_vertical < V_VISIBLE);
+
+    wire [8:0] line_base = (line_slot == 2'd0) ? 9'd0 :
                            (line_slot == 2'd1) ? 9'd128 : 9'd256;
 
-    // Horizontal & vertical counters + BRAM Port B address prefetch (1-cycle BRAM latency)
+    // Horizontal and vertical counters, plus BRAM address prefetch
     always @(posedge clock_vga) begin
         if (reset || !locked) begin
             c_horizontal   <= 16'd0;
@@ -67,31 +70,47 @@ module vga_output #(
         end else begin
             vga_frame_done <= 1'b0;
 
+            // Request the next visible line's first word at x = 1648.
+            // BRAM reads it at x = 1649, ready for RGB at x = 0.
+            if (c_horizontal == H_TOTAL - 2) begin
+                if (c_vertical == V_TOTAL - 1) begin
+                    bram_addrb <= 9'd0;
+                end else if (c_vertical < V_VISIBLE - 1) begin
+                    case (line_slot)
+                        2'd0:    bram_addrb <= 9'd128;
+                        2'd1:    bram_addrb <= 9'd256;
+                        default: bram_addrb <= 9'd0;
+                    endcase
+                end
+            end
+
             if (c_horizontal == H_TOTAL - 1) begin
                 c_horizontal <= 16'd0;
                 word_idx     <= 7'd0;
                 px_in_word   <= 4'd0;
+
                 if (c_vertical == V_TOTAL - 1) begin
                     c_vertical <= 16'd0;
                     line_slot  <= 2'd0;
-                    bram_addrb <= 9'd0;
                 end else begin
                     c_vertical <= c_vertical + 16'd1;
+
                     if (c_vertical == V_VISIBLE - 1)
                         vga_frame_done <= 1'b1;
-                    if (c_vertical < V_VISIBLE) begin
-                        line_slot  <= (line_slot == 2'd2) ? 2'd0 : (line_slot + 2'd1);
-                        bram_addrb <= (line_slot == 2'd2) ? 9'd0   :
-                                      (line_slot == 2'd0) ? 9'd128 : 9'd256;
-                    end
+
+                    if (c_vertical < V_VISIBLE)
+                        line_slot <= (line_slot == 2'd2)
+                                   ? 2'd0 : line_slot + 2'd1;
                 end
             end else begin
                 c_horizontal <= c_horizontal + 16'd1;
 
                 if (video_enabled) begin
-                    if (px_in_word == 4'd8) begin
+                    // Request the next word while displaying pixel 8.
+                    // Pixel 9 still comes from px_shift.
+                    if (px_in_word == 4'd8)
                         bram_addrb <= line_base + {2'd0, word_idx} + 9'd1;
-                    end
+
                     if (px_in_word == 4'd9) begin
                         px_in_word <= 4'd0;
                         word_idx   <= word_idx + 7'd1;
@@ -103,7 +122,7 @@ module vga_output #(
         end
     end
 
-    // Sync (active-high for 720p60) & RGB output driver
+    // Active-high sync and registered RGB output
     always @(posedge clock_vga) begin
         if (reset || !locked) begin
             hsync    <= 1'b0;
@@ -113,9 +132,9 @@ module vga_output #(
             blue     <= 4'd0;
             px_shift <= 108'd0;
         end else begin
-            // CEA-861 / VESA 1280x720@60Hz uses POSITIVE sync polarity
             hsync <= ((H_VISIBLE + H_FRONT <= c_horizontal) &&
                       (c_horizontal < H_VISIBLE + H_FRONT + H_SYNC));
+
             vsync <= ((V_VISIBLE + V_FRONT <= c_vertical) &&
                       (c_vertical < V_VISIBLE + V_FRONT + V_SYNC));
 
@@ -142,4 +161,5 @@ module vga_output #(
             end
         end
     end
+
 endmodule
