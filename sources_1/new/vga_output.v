@@ -50,10 +50,9 @@ module vga_output #(
 
     assign vga_y = c_vertical;
 
-    wire video_enabled = (c_horizontal < H_VISIBLE+10) && (c_vertical < V_VISIBLE);
+    wire video_enabled = (c_horizontal < H_VISIBLE) && (c_vertical < V_VISIBLE);
     wire [8:0] line_base = (line_slot == 2'd0) ? 9'd0   :
                            (line_slot == 2'd1) ? 9'd128 : 9'd256;
-    // REMOVED: next_slot and next_base helper wires (no longer needed)
 
     // Horizontal & vertical counters + BRAM Port B address prefetch (1-cycle BRAM latency)
     always @(posedge clock_vga) begin
@@ -75,21 +74,21 @@ module vga_output #(
                 if (c_vertical == V_TOTAL - 1) begin
                     c_vertical <= 16'd0;
                     line_slot  <= 2'd0;
-                    bram_addrb <= 9'd0; // ADDED: Reset BRAM address to word 0 at frame wrap-around
+                    bram_addrb <= 9'd0;
                 end else begin
                     c_vertical <= c_vertical + 16'd1;
                     if (c_vertical == V_VISIBLE - 1)
                         vga_frame_done <= 1'b1;
-                    if (c_vertical < V_VISIBLE) begin // CHANGED: Expanded to block to prefetch BRAM address
+                    if (c_vertical < V_VISIBLE) begin
                         line_slot  <= (line_slot == 2'd2) ? 2'd0 : (line_slot + 2'd1);
-                        bram_addrb <= (line_slot == 2'd2) ? 9'd0   : // ADDED: Prefetch word 0 of upcoming line 1 cycle early
-                                      (line_slot == 2'd0) ? 9'd128 : 9'd256; // ADDED: Matches 1-cycle BRAM latency so pixel 0 is ready at c_horizontal == 0
+                        bram_addrb <= (line_slot == 2'd2) ? 9'd0   :
+                                      (line_slot == 2'd0) ? 9'd128 : 9'd256;
                     end
                 end
             end else begin
                 c_horizontal <= c_horizontal + 16'd1;
 
-                if (video_enabled) begin // CHANGED: Moved pixel/word address progression inside the else branch of H_TOTAL - 1
+                if (video_enabled) begin
                     if (px_in_word == 4'd8) begin
                         bram_addrb <= line_base + {2'd0, word_idx} + 9'd1;
                     end
@@ -101,7 +100,6 @@ module vga_output #(
                     end
                 end
             end
-            // REMOVED: Separate `if (c_horizontal == H_TOTAL - 2)` prefetch block (caused 2-cycle offset)
         end
     end
 
@@ -145,4 +143,3 @@ module vga_output #(
         end
     end
 endmodule
-
