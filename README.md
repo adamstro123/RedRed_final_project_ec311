@@ -3,7 +3,7 @@ REDRED
 
 Team members -Nurbu, Nathan and Adam
 
-Project Demo video link:
+Project Demo video link:https://drive.google.com/file/d/1FUrZLfii2BhF5s08OGRUPBPkyH9T5PWU/view?usp=sharing
 
 Overview:Fpga as a media player was built using verilog on a nexys a7 fpga board. It reads an MPEG-2 video stream from a microSD card, decodes it on the FPGA, and stores the decoded frames in DDR2 memory for display over VGA. We demonstrated the system by playing Shrek on an external monitor with the goal of 1280 × 720 output at a 60 Hz refresh rate. The final demo shows video only with no output, has a lower resolution and lower refresh rate than what we had aimed for.
 
